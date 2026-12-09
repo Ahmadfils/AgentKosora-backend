@@ -4,8 +4,6 @@ AI-powered correction backend for the **AgentKosora** Android app. Teachers scan
 
 [![CI](https://github.com/Ahmadfils/AgentKosora-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmadfils/AgentKosora-backend/actions/workflows/ci.yml)
 
-> **Security notice:** earlier commits contained a real Gemini API key and a Supabase database password in `app/config.py` and `.env.example`. They have been removed from the working tree, but they remain in git history. **Rotate both credentials now** (Google AI Studio and Supabase dashboard). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#security-checklist).
-
 ## Features
 
 - **Local JWT authentication** (register / login / me) with roles `student`, `teacher`, `admin` and resource ownership checks.
