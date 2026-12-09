@@ -1,255 +1,207 @@
-import asyncio
-import json
-from typing import List, Dict, Any, Optional
-from datetime import datetime
-import time
-import logging
+"""MCP-style orchestrator: parse → evaluate → consistency → feedback."""
 
-from app.mcp.agents.question_parser import QuestionParserAgent
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from app.config import settings
+from app.core.scoring import calculate_percentage, clamp
+from app.core.text import segment_answers
 from app.mcp.agents.answer_evaluator import AnswerEvaluatorAgent
 from app.mcp.agents.consistency_agent import ConsistencyAgent
 from app.mcp.agents.feedback_agent import FeedbackAgent
+from app.mcp.agents.question_parser import QuestionParserAgent
 from app.schemas.correction import (
+    MCPAgentResult,
     MCPCorrectionResult,
     QuestionCorrection,
-    MCPAgentResult
 )
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 class MCPServer:
-    """
-    Serveur MCP (Multi-Correction Protocol) pour orchestrer
-    les agents de correction
-    """
-    
-    def __init__(self):
+    def __init__(self) -> None:
         self.agents = {
             "question_parser": QuestionParserAgent(),
             "answer_evaluator": AnswerEvaluatorAgent(),
             "consistency_checker": ConsistencyAgent(),
-            "feedback_generator": FeedbackAgent()
+            "feedback_generator": FeedbackAgent(),
         }
-        
-        logger.info("Serveur MCP initialisé avec %d agents", len(self.agents))
-    
-    async def process_correction(
+
+    def process_correction(
         self,
         correction_id: str,
         exam_id: str,
         student_id: str,
         student_name: str,
         extracted_text: str,
-        exam_context: Dict[str, Any]
+        exam_context: dict[str, Any],
     ) -> MCPCorrectionResult:
-        """
-        Traiter une correction en utilisant tous les agents MCP
-        """
-        start_time = time.time()
-        logger.info("[%s] Début du traitement MCP pour l'examen %s", 
-                   correction_id, exam_id)
-        
-        agent_results = []
-        all_corrections = []
-        
-        try:
-            # 1. Parser les questions depuis le contexte de l'examen
-            logger.info("[%s] Étape 1: Parsing des questions", correction_id)
-            parsing_result = await self.agents["question_parser"].process(
-                correction_id=correction_id,
-                exam_context=exam_context,
-                extracted_text=extracted_text
-            )
-            
-            agent_results.append(MCPAgentResult(
+        started = time.perf_counter()
+        agent_results: list[MCPAgentResult] = []
+
+        parsing = self.agents["question_parser"].process(
+            correction_id=correction_id,
+            exam_context=exam_context,
+            extracted_text=extracted_text,
+        )
+        agent_results.append(
+            MCPAgentResult(
                 agent_name="question_parser",
-                question_number=-1,
-                evaluation=parsing_result,
-                confidence=parsing_result.get("confidence", 0.8),
-                processing_time=parsing_result.get("processing_time", 0.0)
-            ))
-            
-            questions = parsing_result.get("parsed_questions", [])
-            logger.info("[%s] %d questions parsées", correction_id, len(questions))
-            
-            # 2. Évaluer chaque question avec l'agent d'évaluation
-            logger.info("[%s] Étape 2: Évaluation des réponses", correction_id)
-            evaluation_tasks = []
-            
-            for i, question in enumerate(questions):
-                task = self._evaluate_question(
-                    correction_id=correction_id,
-                    question=question,
-                    student_answers=extracted_text,
-                    exam_context=exam_context,
-                    question_number=i+1
-                )
-                evaluation_tasks.append(task)
-            
-            evaluation_results = await asyncio.gather(*evaluation_tasks)
-            
-            # 3. Vérifier la cohérence des corrections
-            logger.info("[%s] Étape 3: Vérification de cohérence", correction_id)
-            consistency_result = await self.agents["consistency_checker"].process(
-                correction_id=correction_id,
-                question_corrections=evaluation_results,
-                exam_context=exam_context
-            )
-            
-            agent_results.append(MCPAgentResult(
-                agent_name="consistency_checker",
-                question_number=-1,
-                evaluation=consistency_result,
-                confidence=consistency_result.get("confidence", 0.9),
-                processing_time=consistency_result.get("processing_time", 0.0)
-            ))
-            
-            # Ajuster les corrections basées sur la cohérence
-            adjusted_corrections = consistency_result.get("adjusted_corrections", [])
-            
-            # 4. Générer les feedbacks
-            logger.info("[%s] Étape 4: Génération des feedbacks", correction_id)
-            feedback_result = await self.agents["feedback_generator"].process(
-                correction_id=correction_id,
-                question_corrections=adjusted_corrections,
-                student_info={
-                    "student_id": student_id,
-                    "student_name": student_name
+                evaluation={
+                    "total_questions": parsing["total_questions"],
+                    "method": parsing["parsing_method"],
                 },
-                exam_context=exam_context
+                confidence=float(parsing.get("confidence", 0.0)),
+                processing_time=float(parsing.get("processing_time", 0.0)),
             )
-            
-            agent_results.append(MCPAgentResult(
-                agent_name="feedback_generator",
-                question_number=-1,
-                evaluation=feedback_result,
-                confidence=feedback_result.get("confidence", 0.85),
-                processing_time=feedback_result.get("processing_time", 0.0)
-            ))
-            
-            # 5. Calculer les scores totaux
-            total_score = sum(c.points_awarded for c in adjusted_corrections)
-            max_score = sum(c.max_points for c in adjusted_corrections)
-            percentage = (total_score / max_score * 100) if max_score > 0 else 0
-            
-            # 6. Créer le résultat final
-            processing_time = time.time() - start_time
-            
-            result = MCPCorrectionResult(
+        )
+
+        questions: list[dict[str, Any]] = parsing["parsed_questions"]
+        if not questions:
+            return MCPCorrectionResult(
                 correction_id=correction_id,
                 exam_id=exam_id,
                 student_id=student_id,
-                corrections=adjusted_corrections,
-                total_score=total_score,
-                max_score=max_score,
-                percentage=percentage,
-                feedback=feedback_result.get("overall_feedback", ""),
+                student_name=student_name,
+                total_score=0.0,
+                max_score=float(exam_context.get("max_score") or 0.0),
+                percentage=0.0,
+                feedback="Aucune question n'a pu être identifiée pour cet examen.",
                 agent_results=agent_results,
-                processing_time=processing_time
+                processing_time=round(time.perf_counter() - started, 4),
             )
-            
-            logger.info("[%s] Traitement MCP terminé en %.2f secondes", 
-                       correction_id, processing_time)
-            logger.info("[%s] Score: %.1f/%.1f (%.1f%%)", 
-                       correction_id, total_score, max_score, percentage)
-            
-            return result
-            
-        except Exception as e:
-            logger.error("[%s] Erreur dans le traitement MCP: %s", 
-                        correction_id, str(e))
-            raise
-    
-    async def _evaluate_question(
+
+        answers = segment_answers(extracted_text, len(questions))
+        workers = max(1, min(settings.LLM_MAX_CONCURRENCY, len(questions)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(
+                    self._evaluate_question,
+                    correction_id,
+                    question,
+                    answers[index] if index < len(answers) else "",
+                    question["number"],
+                )
+                for index, question in enumerate(questions)
+            ]
+            corrections = [future.result() for future in futures]
+
+        agent_results.append(
+            MCPAgentResult(
+                agent_name="answer_evaluator",
+                evaluation={"evaluated_questions": len(corrections)},
+                confidence=round(
+                    sum(c.confidence_score for c in corrections) / len(corrections), 2
+                ),
+                processing_time=round(time.perf_counter() - started, 4),
+            )
+        )
+
+        consistency = self.agents["consistency_checker"].process(
+            correction_id=correction_id,
+            question_corrections=corrections,
+            exam_context=exam_context,
+        )
+        adjusted: list[QuestionCorrection] = consistency["adjusted_corrections"]
+        agent_results.append(
+            MCPAgentResult(
+                agent_name="consistency_checker",
+                evaluation={"adjusted_questions": len(adjusted)},
+                confidence=float(consistency.get("confidence", 0.0)),
+                processing_time=float(consistency.get("processing_time", 0.0)),
+            )
+        )
+
+        feedback = self.agents["feedback_generator"].process(
+            correction_id=correction_id,
+            question_corrections=adjusted,
+            student_info={"student_id": student_id, "student_name": student_name},
+            exam_context=exam_context,
+        )
+        agent_results.append(
+            MCPAgentResult(
+                agent_name="feedback_generator",
+                evaluation={"has_feedback": bool(feedback.get("overall_feedback"))},
+                confidence=float(feedback.get("confidence", 0.0)),
+                processing_time=float(feedback.get("processing_time", 0.0)),
+            )
+        )
+
+        total_score = round(sum(correction.points_awarded for correction in adjusted), 4)
+        declared_max = float(exam_context.get("max_score") or 0.0)
+        computed_max = sum(correction.max_points for correction in adjusted)
+        max_score = declared_max if declared_max > 0 else computed_max
+        max_score = max(max_score, 0.0)
+        total_score = clamp(total_score, 0.0, max_score) if max_score > 0 else total_score
+
+        return MCPCorrectionResult(
+            correction_id=correction_id,
+            exam_id=exam_id,
+            student_id=student_id,
+            student_name=student_name,
+            corrections=adjusted,
+            total_score=total_score,
+            max_score=max_score,
+            percentage=calculate_percentage(total_score, max_score),
+            feedback=str(feedback.get("overall_feedback", "")),
+            agent_results=agent_results,
+            processing_time=round(time.perf_counter() - started, 4),
+        )
+
+    def _evaluate_question(
         self,
         correction_id: str,
-        question: Dict[str, Any],
-        student_answers: str,
-        exam_context: Dict[str, Any],
-        question_number: int
+        question: dict[str, Any],
+        student_answer: str,
+        question_number: int,
     ) -> QuestionCorrection:
-        """
-        Évaluer une question spécifique
-        """
+        max_points = max(0.01, float(question.get("max_points", 1)))
         try:
-            # Utiliser l'agent d'évaluation pour cette question
-            evaluation_result = await self.agents["answer_evaluator"].process(
+            evaluation = self.agents["answer_evaluator"].process(
                 correction_id=correction_id,
                 question=question,
-                student_answer_text=student_answers,
-                exam_context=exam_context,
-                question_number=question_number
-            )
-            
-            # Créer l'objet QuestionCorrection
-            correction = QuestionCorrection(
+                student_answer=student_answer,
+                exam_context={},
                 question_number=question_number,
-                question_text=question.get("text", ""),
-                student_answer=evaluation_result.get("extracted_answer", ""),
-                correct_answer=question.get("correct_answer", ""),
-                points_awarded=evaluation_result.get("points_awarded", 0),
-                max_points=question.get("max_points", 1),
-                feedback=evaluation_result.get("feedback", ""),
-                confidence_score=evaluation_result.get("confidence", 0.5),
-                correction_details=evaluation_result
             )
-            
-            return correction
-            
-        except Exception as e:
-            logger.error("[%s] Erreur d'évaluation pour la question %d: %s",
-                        correction_id, question_number, str(e))
-            
-            # Retourner une correction par défaut en cas d'erreur
+            points = clamp(float(evaluation.get("points_awarded", 0)), 0.0, max_points)
             return QuestionCorrection(
                 question_number=question_number,
-                question_text=question.get("text", "Erreur d'évaluation"),
-                student_answer="",
-                correct_answer=question.get("correct_answer", ""),
-                points_awarded=0,
-                max_points=question.get("max_points", 1),
-                feedback=f"Erreur lors de l'évaluation: {str(e)}",
-                confidence_score=0.0,
-                correction_details={"error": str(e)}
+                question_text=str(question.get("text", "")),
+                student_answer=str(evaluation.get("extracted_answer", ""))[:2000],
+                correct_answer=str(question.get("correct_answer", "")),
+                points_awarded=round(points, 2),
+                max_points=max_points,
+                feedback=str(evaluation.get("feedback", "")),
+                confidence_score=clamp(float(evaluation.get("confidence", 0.0)), 0.0, 1.0),
+                correction_details=evaluation,
             )
-    
-    async def get_agent_status(self) -> Dict[str, Any]:
-        """
-        Obtenir le statut de tous les agents
-        """
-        status = {}
-        
-        for agent_name, agent in self.agents.items():
-            try:
-                agent_status = await agent.get_status()
-                status[agent_name] = agent_status
-            except Exception as e:
-                status[agent_name] = {
-                    "status": "error",
-                    "error": str(e)
-                }
-        
+        except Exception as exc:  # noqa: BLE001 - never let one question abort the copy
+            logger.exception(
+                "[%s] Evaluation failed for question %s: %s", correction_id, question_number, exc
+            )
+            return QuestionCorrection(
+                question_number=question_number,
+                question_text=str(question.get("text", "")),
+                correct_answer=str(question.get("correct_answer", "")),
+                points_awarded=0.0,
+                max_points=max_points,
+                feedback="Erreur lors de l'évaluation de cette question.",
+                confidence_score=0.0,
+                correction_details={"error": str(exc)},
+            )
+
+    def get_agent_status(self) -> dict[str, Any]:
         return {
-            "server_status": "running",
             "total_agents": len(self.agents),
-            "agents": status,
-            "timestamp": datetime.utcnow().isoformat()
+            "agents": {name: agent.get_status() for name, agent in self.agents.items()},
         }
-    
-    async def shutdown(self):
-        """
-        Arrêter proprement tous les agents
-        """
-        logger.info("Arrêt du serveur MCP...")
-        
-        for agent_name, agent in self.agents.items():
-            try:
-                if hasattr(agent, 'shutdown'):
-                    await agent.shutdown()
-                logger.info("Agent %s arrêté", agent_name)
-            except Exception as e:
-                logger.error("Erreur lors de l'arrêt de l'agent %s: %s", 
-                            agent_name, str(e))
-        
-        logger.info("Serveur MCP arrêté")
+
+    def shutdown(self) -> None:
+        return None
+
+
+mcp_server = MCPServer()

@@ -1,0 +1,4 @@
+# Optional vector retrieval. Not installed in the default image (RAG_ENABLED=false).
+-r requirements.txt
+chromadb>=0.5,<2.0
+sentence-transformers>=3.0,<6.0

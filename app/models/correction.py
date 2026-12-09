@@ -1,47 +1,48 @@
-from sqlalchemy import Column, String, Float, Text, DateTime, JSON, Integer, Boolean
-from sqlalchemy.dialects.postgresql import UUID
+"""Stored correction results."""
+
 import uuid
-from app.db.base import Base
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, utcnow
+
 
 class CorrectionResult(Base):
     __tablename__ = "correction_results"
-    
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    exam_id = Column(String, nullable=False, index=True)
-    student_id = Column(String, nullable=False, index=True)
-    student_name = Column(String)
-    
-    # Données d'entrée
-    extracted_text = Column(Text)
-    exam_context = Column(JSON)
-    
-    # Résultats de correction
-    corrections = Column(JSON)  # Liste de QuestionCorrection en JSON
-    total_score = Column(Float)
-    max_score = Column(Float)
-    percentage = Column(Float)
-    feedback = Column(Text)
-    
-    # Métadonnées
-    status = Column(String, default="pending")  # pending, processing, completed, failed
-    error_message = Column(Text)
-    processing_time = Column(Float)  # en secondes
-    
-    # Timestamps
-    created_at = Column(DateTime, default=lambda: datetime.utcnow())
-    updated_at = Column(DateTime, default=lambda: datetime.utcnow(), onupdate=lambda: datetime.utcnow())
-    
-    def to_dict(self):
-        return {
-            "id": self.id,
-            "exam_id": self.exam_id,
-            "student_id": self.student_id,
-            "student_name": self.student_name,
-            "total_score": self.total_score,
-            "max_score": self.max_score,
-            "percentage": self.percentage,
-            "status": self.status,
-            "processing_time": self.processing_time,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None
-        }
+    __table_args__ = (
+        Index("ix_correction_results_exam_status", "exam_id", "status"),
+        Index("ix_correction_results_student_created", "student_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: uuid.uuid4().hex)
+    batch_id: Mapped[str | None] = mapped_column(
+        ForeignKey("correction_batches.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    exam_id: Mapped[str] = mapped_column(
+        ForeignKey("exams.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    student_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    student_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exam_context: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    corrections: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+
+    total_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    processing_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )

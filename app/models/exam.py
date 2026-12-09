@@ -1,38 +1,61 @@
-from sqlalchemy import Column, String, Text, Float, DateTime, JSON, Integer, ForeignKey
-from sqlalchemy.orm import relationship
-from sqlalchemy.dialects.postgresql import UUID
+"""Exam and question models."""
+
 import uuid
 from datetime import datetime
 
-from app.db.base import Base
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base, utcnow
+
 
 class Exam(Base):
     __tablename__ = "exams"
-    
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    title = Column(String, nullable=False)
-    subject = Column(String, nullable=False)
-    description = Column(Text)
-    total_points = Column(Float, default=0)
-    created_by = Column(String, nullable=False)  # ID enseignant
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    
-    # Relations
-    questions = relationship("Question", back_populates="exam", cascade="all, delete-orphan")
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: uuid.uuid4().hex)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    total_points: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    questions: Mapped[list["Question"]] = relationship(
+        back_populates="exam",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="Question.question_number",
+    )
+
 
 class Question(Base):
     __tablename__ = "questions"
-    
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    exam_id = Column(String, ForeignKey("exams.id"), nullable=False)
-    question_number = Column(Integer, nullable=False)
-    text = Column(Text, nullable=False)
-    question_type = Column(String, default="essay")  # essay, multiple_choice, etc.
-    correct_answer = Column(Text)
-    max_points = Column(Float, default=1.0)
-    keywords = Column(JSON)  # Mots-clés pour l'évaluation
-    created_at = Column(DateTime, default=datetime.utcnow)
-    
-    # Relations
-    exam = relationship("Exam", back_populates="questions")
+    __table_args__ = (
+        UniqueConstraint("exam_id", "question_number", name="uq_questions_exam_number"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: uuid.uuid4().hex)
+    exam_id: Mapped[str] = mapped_column(
+        ForeignKey("exams.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    question_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    question_type: Mapped[str] = mapped_column(String(32), default="essay", nullable=False)
+    correct_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    max_points: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    keywords: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    exam: Mapped["Exam"] = relationship(back_populates="questions")

@@ -1,6 +1,12 @@
 __pycache__/
 .env
 *.pyc
+venv/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+scratch.db
 
 # Environment
 .env.local
