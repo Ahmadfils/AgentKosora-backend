@@ -289,3 +289,24 @@ With `LEGACY_COMPAT=true` the same routes are also exposed unauthenticated at `/
 - For classes: `POST /corrections/batch` then poll `GET /corrections/batches/{id}` every 1–2 s until `status != pending|processing`.
 - Persist the token securely (Keystore/EncryptedSharedPreferences); handle 401 by sending the user to login.
 - The app should continue to work offline for local MLKit OCR; only correction needs the network.
+
+## Students, grades, invites and email (v1.1)
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/api/v1/auth/guest` | – | Invite-mode teacher account (`full_name`, optional `invite_code`) |
+| GET | `/api/v1/students` | user | List own students (`search`, `favorites_only`) |
+| POST | `/api/v1/students` | user | Create a student (`full_name`, `email`, `class_name`) |
+| POST | `/api/v1/students/import` | user | Bulk upsert from `{"students": [...]}` (Excel/CSV parsed by client) |
+| GET | `/api/v1/students/template.csv` | user | Downloadable roster template |
+| PATCH | `/api/v1/students/{id}` | owner | Update profile fields or `is_favorite` |
+| DELETE | `/api/v1/students/{id}` | owner | Remove a student and their grades |
+| GET | `/api/v1/grades` | user | Filter by `exam_id` / `student_id` (students see published only) |
+| POST | `/api/v1/grades` | teacher | Upsert a grade (`scores` per question or `total_score`) |
+| PATCH | `/api/v1/grades/{id}` | owner | Update points (resets to draft) |
+| DELETE | `/api/v1/grades/{id}` | owner | Delete a grade |
+| POST | `/api/v1/grades/{id}/publish` | owner | Publish one grade, email student via Brevo if configured |
+| POST | `/api/v1/grades/publish-bulk` | teacher | Publish many grades (`grade_ids`) |
+| POST | `/api/v1/grades/exam/{exam_id}/publish-all` | owner | Publish all draft grades for an exam |
+
+`GET /readyz` now also includes `email.brevo_enabled`.

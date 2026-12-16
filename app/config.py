@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: SecretStr = SecretStr(_DEV_JWT_SECRET)
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+    # Optional shared invite code required by POST /auth/guest (empty = open invites).
+    INVITE_CODE: SecretStr = SecretStr("")
+
+    # Brevo transactional email (empty key disables sending)
+    BREVO_API_KEY: SecretStr = SecretStr("")
+    BREVO_SENDER_EMAIL: str = ""
+    BREVO_SENDER_NAME: str = "AgentKosora"
 
     # Gemini / LLM
     GEMINI_API_KEY: SecretStr = SecretStr("")
@@ -101,6 +108,14 @@ class Settings(BaseSettings):
     @property
     def gemini_api_key(self) -> str:
         return self.GEMINI_API_KEY.get_secret_value()
+
+    @property
+    def brevo_api_key(self) -> str:
+        return self.BREVO_API_KEY.get_secret_value()
+
+    @property
+    def invite_code(self) -> str:
+        return self.INVITE_CODE.get_secret_value()
 
 
 @lru_cache

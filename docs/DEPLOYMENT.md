@@ -171,3 +171,59 @@ The batch worker is in-process by design. Before running multiple instances:
 | `401` after deploy | Tokens invalidated by a new `JWT_SECRET_KEY`; users must log in again. |
 | `422` on corrections | Exam has no questions, or payload validation failed (see `detail`). |
 | Android cannot connect | Use `https://` and a reachable host; Android does not need CORS. Cleartext HTTP is blocked by default on modern Android unless configured. |
+
+## 12. Extensions (students, grades, invites, Brevo, Firebase)
+
+### Invite / guest login
+
+`POST /api/v1/auth/guest` provisions an ephemeral teacher account so the Android app
+can connect without email signup. Set `INVITE_CODE` to require a shared code
+(`{"full_name": "...", "invite_code": "..."}`); leave it empty for open invites.
+
+### Students & grades API
+
+- `GET/POST/PATCH/DELETE /api/v1/students`, `POST /api/v1/students/import` (JSON bulk)
+  and `GET /api/v1/students/template.csv` (downloadable model).
+- `GET/POST/PATCH /api/v1/grades`, `POST /api/v1/grades/{id}/publish`,
+  `POST /api/v1/grades/publish-bulk` and `POST /api/v1/grades/exam/{exam_id}/publish-all`.
+- Editing a published grade resets it to draft so it can be republished deliberately.
+- Run `alembic upgrade head` to apply revision `0002_students_grades`.
+
+### Brevo (email notifications)
+
+1. Create a Brevo API key (Settings → SMTP & API → API keys) and verify a sender.
+2. Set `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`.
+3. When a grade is published the API emails the student and stores `email_sent_at`.
+   Without a key, publishing still works and `email_sent` is `false`.
+4. `/readyz` reports `email.brevo_enabled`.
+
+### Supabase (PostgreSQL)
+
+- Create a Supabase project, copy the connection string, URL-encode the password.
+- Use port `5432` (session) or `6543` (transaction pooler) with `?sslmode=require`.
+- Migrations: `DATABASE_URL='...' alembic upgrade head` (direct connection).
+- Keep `AUTO_CREATE_TABLES=false` and `ENVIRONMENT=production` on Render.
+
+### Firebase (optional push / distribution)
+
+- Console → Add Android app with package `com.agentkosora.app`, download
+  `google-services.json` into `app/` (not committed).
+- Add the Google Services Gradle plugin only when you enable FCM:
+  `id("com.google.gms.google-services") version "4.4.2" apply false` at the root and
+  `id("com.google.gms.google-services")` in `app/build.gradle.kts`.
+- Create a Firebase project for App Distribution / Hosting; `firebase.json` at the
+  repository root is pre-configured for Firebase Hosting of the docs folder.
+- Backend placeholders `FIREBASE_PROJECT_ID` / `FIREBASE_CREDENTIALS_JSON` are
+  documented in `.env.example` for future push-sending integrations.
+
+### Android build configuration
+
+- Backend URL is injected at build time:
+
+  ```bash
+  ./gradlew assembleDebug -Pagentkosora.backendUrl=https://agentkosora-backend.onrender.com
+  ```
+
+  Without the property it defaults to `http://10.0.2.2:8000` (emulator → host).
+- Users can change the server URL at runtime in **Moi → Paramètres**.
+- Release env template: copy `.env.production.example` to `.env` on the server.

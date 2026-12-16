@@ -5,6 +5,7 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
     autoDeploy: false
+    preDeployCommand: alembic upgrade head
     envVars:
       - key: ENVIRONMENT
         value: production
@@ -27,6 +28,16 @@ services:
         sync: false
       - key: JWT_SECRET_KEY
         generateValue: true
+      # Invite-mode access code (empty = open invite login).
+      - key: INVITE_CODE
+        sync: false
+      # Brevo transactional email (empty key disables sending).
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: AgentKosora
       # Optional: only needed for browser clients, not the Android app.
       - key: ALLOWED_ORIGINS
         sync: false

@@ -1,15 +1,25 @@
 """Registration, login and profile endpoints."""
 
+import secrets
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.config import settings
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from app.schemas.auth import (
+    GuestLoginRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserOut,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -77,3 +87,24 @@ def token(
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)) -> UserOut:
     return UserOut.model_validate(user)
+
+
+@router.post("/guest", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def guest_login(payload: GuestLoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    """Invite-mode access: provisions an ephemeral teacher account without email signup."""
+    expected_code = settings.invite_code
+    if expected_code and (payload.invite_code or "") != expected_code:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Code d'invitation invalide"
+        )
+    user = User(
+        email=f"guest-{uuid.uuid4().hex[:12]}@invite.agentkosora.app",
+        full_name=payload.full_name.strip(),
+        hashed_password=hash_password(secrets.token_urlsafe(24)),
+        role="teacher",
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return _token_response(user)

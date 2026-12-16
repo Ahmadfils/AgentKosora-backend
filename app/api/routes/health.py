@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from app.config import settings
+from app.core.email import email_enabled
 from app.core.llm import llm_client
 from app.core.ocr import ocr_available
 from app.core.rag import rag_store
@@ -36,6 +37,7 @@ def readyz() -> dict | JSONResponse:
             "languages": settings.OCR_LANGUAGES,
         },
         "rag": rag_store.status(),
+        "email": {"brevo_enabled": email_enabled()},
         "agents": mcp_server.get_agent_status()["total_agents"],
     }
     if not database_ok:

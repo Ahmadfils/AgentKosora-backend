@@ -37,6 +37,11 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class GuestLoginRequest(BaseModel):
+    full_name: str = Field(default="Professeur invité", min_length=2, max_length=255)
+    invite_code: str | None = Field(default=None, max_length=128)
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
